@@ -74,7 +74,8 @@ class VmsGroup(BaseGroup):
 
             :param session_manager: The shared XenSessionManager.
             :param resolver: The shared RefResolver.
-            :param task_handle_factory: Callable turning a task uuid into a
+            :param task_handle_factory: Callable turning the task ref an
+                                        ``Async.*`` call returns into a
                                         :class:`XenTaskHandle`.
         """
         super().__init__(session_manager=session_manager, resolver=resolver)
@@ -182,15 +183,16 @@ class VmsGroup(BaseGroup):
 
         template_ref = self._resolver.ref_for(uuid=template_uuid)
 
-        task_uuid = self._call(method_path="Async.VM.clone",
-                               args=[template_ref, spec.name_label],
-                               aspects=aspects)
-        clone_handle = self._task_handle_factory(task_uuid)
+        # Async.* returns a task ref (not a uuid).
+        clone_task_ref = self._call(method_path="Async.VM.clone",
+                                    args=[template_ref, spec.name_label],
+                                    aspects=aspects)
+        clone_handle = self._task_handle_factory(clone_task_ref)
         clone_result = clone_handle.wait(aspects=aspects)
         clone_ref = None
         if clone_result.payload is not None:
             clone_ref = clone_result.payload.get("result", None)
-        if clone_ref is None:
+        if not clone_ref:
             clone_ref = self._call(method_path="VM.get_by_name_label",
                                    args=[spec.name_label], aspects=aspects)
             if isinstance(clone_ref, list) and len(clone_ref) > 0:
@@ -203,12 +205,19 @@ class VmsGroup(BaseGroup):
                        args=[clone_ref, spec.name_description],
                        aspects=aspects)
         if spec.vcpus_max is not None:
-            self._call(method_path="VM.set_VCPUs_max",
-                       args=[clone_ref, str(spec.vcpus_max)],
-                       aspects=aspects)
-            self._call(method_path="VM.set_VCPUs_at_startup",
-                       args=[clone_ref, str(spec.vcpus_max)],
-                       aspects=aspects)
+            # XAPI enforces 0 < VCPUs_at_startup <= VCPUs_max on every set,
+            # so lowering below the template's count sets at_startup first
+            # and raising sets max first.
+            current_at_startup = int(self._call(
+                method_path="VM.get_VCPUs_at_startup", args=[clone_ref],
+                aspects=aspects))
+            vcpu_setters = ["VM.set_VCPUs_max", "VM.set_VCPUs_at_startup"]
+            if spec.vcpus_max < current_at_startup:
+                vcpu_setters.reverse()
+            for setter in vcpu_setters:
+                self._call(method_path=setter,
+                           args=[clone_ref, str(spec.vcpus_max)],
+                           aspects=aspects)
         if spec.memory_bytes is not None:
             mem = str(spec.memory_bytes)
             self._call(method_path="VM.set_memory_limits",
@@ -259,11 +268,12 @@ class VmsGroup(BaseGroup):
         call_args: List[Any] = [vm_ref]
         if extra_args is not None:
             call_args.extend(extra_args)
-        task_uuid = self._call(method_path=async_method, args=call_args,
-                               aspects=aspects)
+        # Async.* returns a task ref (not a uuid).
+        task_ref = self._call(method_path=async_method, args=call_args,
+                              aspects=aspects)
         handle: Optional[XenTaskHandle] = None
-        if task_uuid is not None:
-            handle = self._task_handle_factory(task_uuid)
+        if task_ref is not None:
+            handle = self._task_handle_factory(task_ref)
         rtnval = handle
         return rtnval
 
@@ -373,9 +383,10 @@ class VmsGroup(BaseGroup):
             :param vm_uuid: The uuid of the VM to destroy.
             :param aspects: Behaviour controls.
         """
-        vm_ref = self._resolver.maybe_ref_for(uuid=vm_uuid)
+        vm_ref = self._resolve_ref(xapi_class="VM", uuid=vm_uuid,
+                                   aspects=aspects)
         if vm_ref is None:
-            # An unknown uuid has no live VM to destroy; this is a no-op.
+            # XAPI reports no VM with this uuid; this is a no-op.
             return
 
         try:

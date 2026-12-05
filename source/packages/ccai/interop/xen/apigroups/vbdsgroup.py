@@ -35,6 +35,15 @@ class VbdsGroup(BaseGroup):
 
             :returns: A list of :class:`XenVbd` records.
         """
+        filter_vm_ref: Optional[str] = None
+        if vm_uuid is not None:
+            filter_vm_ref = self._resolve_ref(xapi_class="VM", uuid=vm_uuid,
+                                              aspects=aspects)
+            if filter_vm_ref is None:
+                # XAPI reports no VM with this uuid, so it has no VBDs.
+                rtnval: List[XenVbd] = []
+                return rtnval
+
         records = self._call(method_path="VBD.get_all_records", args=[],
                               aspects=aspects)
         out: List[XenVbd] = []
@@ -43,12 +52,14 @@ class VbdsGroup(BaseGroup):
                 self._record_ref(opaque_ref=opaque_ref, record=record)
                 vm_ref = record.get("VM", None)
                 vdi_ref = record.get("VDI", None)
-                resolved_vm = (self._resolver.maybe_uuid_for(opaque_ref=vm_ref)
-                               if vm_ref is not None else None)
-                resolved_vdi = (self._resolver.maybe_uuid_for(
-                    opaque_ref=vdi_ref) if vdi_ref is not None else None)
-                if vm_uuid is not None and resolved_vm != vm_uuid:
+                if filter_vm_ref is not None and vm_ref != filter_vm_ref:
                     continue
+                resolved_vm = self._resolve_uuid(xapi_class="VM",
+                                                 opaque_ref=vm_ref,
+                                                 aspects=aspects)
+                resolved_vdi = self._resolve_uuid(xapi_class="VDI",
+                                                  opaque_ref=vdi_ref,
+                                                  aspects=aspects)
                 out.append(XenVbd(
                     uuid=record.get("uuid", ""),
                     vm_uuid=resolved_vm if resolved_vm is not None else "",
@@ -114,9 +125,10 @@ class VbdsGroup(BaseGroup):
             :param vbd_uuid: The uuid of the VBD to destroy.
             :param aspects: Behaviour controls.
         """
-        vbd_ref = self._resolver.maybe_ref_for(uuid=vbd_uuid)
+        vbd_ref = self._resolve_ref(xapi_class="VBD", uuid=vbd_uuid,
+                                    aspects=aspects)
         if vbd_ref is None:
-            # An unknown uuid has no live VBD to destroy; this is a no-op.
+            # XAPI reports no VBD with this uuid; this is a no-op.
             return
         try:
             self._call(method_path="VBD.destroy", args=[vbd_ref],

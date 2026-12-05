@@ -50,7 +50,10 @@ class XenTaskHandle:
         """
             Initialise an XAPI task handle.
 
-            :param task_uuid: The XAPI-assigned task uuid.
+            :param task_uuid: The XAPI task identity: the task ref
+                              (``OpaqueRef:...``) an ``Async.*`` call
+                              returns, or a task uuid.  The parameter keeps
+                              its historical name for compatibility.
             :param status_fetcher: Callable returning a fresh
                                    :class:`XenTaskStatus` for the task uuid.
             :param canceller: Optional callable that requests cancellation.
@@ -67,9 +70,10 @@ class XenTaskHandle:
 
     def task_id(self) -> str:
         """
-            Return the XAPI task uuid.
+            Return the XAPI task identity the handle was built with (the
+            task ref for handles returned by ``Async.*`` operations).
 
-            :returns: The task uuid string.
+            :returns: The task ref or uuid string.
         """
         rtnval = self._task_uuid
         return rtnval

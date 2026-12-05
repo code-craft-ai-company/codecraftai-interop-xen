@@ -121,9 +121,10 @@ class SnapshotsGroup(BaseGroup):
             :param snapshot_uuid: The uuid of the snapshot to destroy.
             :param aspects: Behaviour controls.
         """
-        snap_ref = self._resolver.maybe_ref_for(uuid=snapshot_uuid)
+        snap_ref = self._resolve_ref(xapi_class="VM", uuid=snapshot_uuid,
+                                     aspects=aspects)
         if snap_ref is None:
-            # An unknown uuid has no live snapshot to destroy; a no-op.
+            # XAPI reports no snapshot with this uuid; a no-op.
             return
         try:
             self._call(method_path="VM.destroy", args=[snap_ref],

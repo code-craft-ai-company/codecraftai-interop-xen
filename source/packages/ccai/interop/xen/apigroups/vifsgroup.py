@@ -35,6 +35,15 @@ class VifsGroup(BaseGroup):
 
             :returns: A list of :class:`XenVif` records.
         """
+        filter_vm_ref: Optional[str] = None
+        if vm_uuid is not None:
+            filter_vm_ref = self._resolve_ref(xapi_class="VM", uuid=vm_uuid,
+                                              aspects=aspects)
+            if filter_vm_ref is None:
+                # XAPI reports no VM with this uuid, so it has no VIFs.
+                rtnval: List[XenVif] = []
+                return rtnval
+
         records = self._call(method_path="VIF.get_all_records", args=[],
                               aspects=aspects)
         out: List[XenVif] = []
@@ -43,12 +52,14 @@ class VifsGroup(BaseGroup):
                 self._record_ref(opaque_ref=opaque_ref, record=record)
                 vm_ref = record.get("VM", None)
                 net_ref = record.get("network", None)
-                resolved_vm = (self._resolver.maybe_uuid_for(opaque_ref=vm_ref)
-                               if vm_ref is not None else None)
-                resolved_net = (self._resolver.maybe_uuid_for(
-                    opaque_ref=net_ref) if net_ref is not None else None)
-                if vm_uuid is not None and resolved_vm != vm_uuid:
+                if filter_vm_ref is not None and vm_ref != filter_vm_ref:
                     continue
+                resolved_vm = self._resolve_uuid(xapi_class="VM",
+                                                 opaque_ref=vm_ref,
+                                                 aspects=aspects)
+                resolved_net = self._resolve_uuid(xapi_class="network",
+                                                  opaque_ref=net_ref,
+                                                  aspects=aspects)
                 out.append(XenVif(
                     uuid=record.get("uuid", ""),
                     vm_uuid=resolved_vm if resolved_vm is not None else "",
@@ -115,9 +126,10 @@ class VifsGroup(BaseGroup):
             :param vif_uuid: The uuid of the VIF to destroy.
             :param aspects: Behaviour controls.
         """
-        vif_ref = self._resolver.maybe_ref_for(uuid=vif_uuid)
+        vif_ref = self._resolve_ref(xapi_class="VIF", uuid=vif_uuid,
+                                    aspects=aspects)
         if vif_ref is None:
-            # An unknown uuid has no live VIF to destroy; this is a no-op.
+            # XAPI reports no VIF with this uuid; this is a no-op.
             return
         try:
             self._call(method_path="VIF.destroy", args=[vif_ref],

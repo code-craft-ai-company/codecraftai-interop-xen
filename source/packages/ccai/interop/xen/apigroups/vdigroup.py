@@ -35,6 +35,15 @@ class VdiGroup(BaseGroup):
 
             :returns: A list of :class:`XenVdi` records.
         """
+        filter_sr_ref: Optional[str] = None
+        if sr_uuid is not None:
+            filter_sr_ref = self._resolve_ref(xapi_class="SR", uuid=sr_uuid,
+                                              aspects=aspects)
+            if filter_sr_ref is None:
+                # XAPI reports no SR with this uuid, so it holds no VDIs.
+                rtnval: List[XenVdi] = []
+                return rtnval
+
         records = self._call(method_path="VDI.get_all_records", args=[],
                               aspects=aspects)
         out: List[XenVdi] = []
@@ -42,12 +51,11 @@ class VdiGroup(BaseGroup):
             for opaque_ref, record in records.items():
                 self._record_ref(opaque_ref=opaque_ref, record=record)
                 sr_ref = record.get("SR", None)
-                resolved_sr = None
-                if sr_ref is not None:
-                    resolved_sr = self._resolver.maybe_uuid_for(
-                        opaque_ref=sr_ref)
-                if sr_uuid is not None and resolved_sr != sr_uuid:
+                if filter_sr_ref is not None and sr_ref != filter_sr_ref:
                     continue
+                resolved_sr = self._resolve_uuid(xapi_class="SR",
+                                                 opaque_ref=sr_ref,
+                                                 aspects=aspects)
                 out.append(XenVdi(
                     uuid=record.get("uuid", ""),
                     name_label=record.get("name_label", ""),
@@ -111,9 +119,10 @@ class VdiGroup(BaseGroup):
             :param vdi_uuid: The uuid of the VDI to destroy.
             :param aspects: Behaviour controls.
         """
-        vdi_ref = self._resolver.maybe_ref_for(uuid=vdi_uuid)
+        vdi_ref = self._resolve_ref(xapi_class="VDI", uuid=vdi_uuid,
+                                    aspects=aspects)
         if vdi_ref is None:
-            # An unknown uuid has no live VDI to destroy; this is a no-op.
+            # XAPI reports no VDI with this uuid; this is a no-op.
             return
 
         try:

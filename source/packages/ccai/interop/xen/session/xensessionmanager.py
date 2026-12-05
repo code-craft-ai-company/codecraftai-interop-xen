@@ -14,6 +14,7 @@ __credits__ = []
 
 
 import os
+import xmlrpc.client
 
 from typing import Any, Callable, List, Optional
 
@@ -38,6 +39,66 @@ _AUTH_FAILURE_CODES = frozenset({
 })
 
 
+class _TimeoutTransportMixin:
+    """
+        Gives an ``xmlrpc.client`` transport a settable per-call socket
+        timeout (``timeout`` attribute, seconds; None keeps the
+        ``http.client`` default).
+
+        The session manager sets ``timeout`` from
+        ``aspects.connection_timeout`` before every XAPI call.
+    """
+
+    timeout: Optional[float] = None
+
+    def make_connection(self, host: Any) -> Any:
+        """
+            Return the (possibly cached) HTTP connection with the current
+            timeout applied, including to an already-open socket.
+
+            :param host: The host description passed by ``xmlrpc.client``.
+
+            :returns: The ``http.client`` connection.
+        """
+        conn = super().make_connection(host)
+        if self.timeout is not None:
+            conn.timeout = self.timeout
+            if getattr(conn, "sock", None) is not None:
+                conn.sock.settimeout(self.timeout)
+        rtnval = conn
+        return rtnval
+
+
+class _TimeoutTransport(_TimeoutTransportMixin, xmlrpc.client.Transport):
+    """
+        ``http://`` XML-RPC transport with a per-call socket timeout.
+    """
+
+
+class _TimeoutSafeTransport(_TimeoutTransportMixin,
+                            xmlrpc.client.SafeTransport):
+    """
+        ``https://`` XML-RPC transport with a per-call socket timeout.
+    """
+
+
+def _apply_connection_timeout(*, transport: Any,
+                              aspects: AspectsXapi) -> None:
+    """
+        Apply ``aspects.connection_timeout`` to the default XML-RPC transport.
+
+        Transports built by a caller-supplied factory are left untouched.
+
+        :param transport: The transport returned by the transport factory.
+        :param aspects: Behaviour controls carrying ``connection_timeout``.
+    """
+    if isinstance(transport, xmlrpc.client.ServerProxy):
+        inner = transport("transport")
+        if isinstance(inner, _TimeoutTransportMixin):
+            inner.timeout = aspects.connection_timeout
+    return
+
+
 def _default_transport_factory(*, master_url: str) -> Any:
     """
         Build the default XAPI XML-RPC transport.
@@ -46,8 +107,10 @@ def _default_transport_factory(*, master_url: str) -> Any:
         provides a session-aware proxy.  When it is unavailable the standard
         library ``xmlrpc.client.ServerProxy`` against the ``/RPC2`` endpoint
         is used instead — XAPI speaks XML-RPC, not REST, so this is a faithful
-        fallback.  Both imports are deferred so unit tests that inject a mock
-        transport never touch a real host.
+        fallback.  Its HTTP transport carries a per-call socket timeout that
+        the session manager sets from ``aspects.connection_timeout``.  The
+        XenAPI import is deferred so unit tests that inject a mock transport
+        never touch a real host.
 
         :param master_url: The pool-master URL.
 
@@ -59,11 +122,15 @@ def _default_transport_factory(*, master_url: str) -> Any:
         rtnval = XenAPI.Session(master_url)
         return rtnval
     except ImportError:
-        import xmlrpc.client
         endpoint = master_url
         if not endpoint.endswith("/RPC2"):
             endpoint = endpoint.rstrip("/") + "/RPC2"
-        rtnval = xmlrpc.client.ServerProxy(endpoint, allow_none=True)
+        if endpoint.lower().startswith("https:"):
+            http_transport = _TimeoutSafeTransport()
+        else:
+            http_transport = _TimeoutTransport()
+        rtnval = xmlrpc.client.ServerProxy(endpoint, allow_none=True,
+                                           transport=http_transport)
         return rtnval
 
 
@@ -188,8 +255,8 @@ class XenSessionManager:
             :returns: The session reference string.
             :raises: XenAuthenticationError
         """
-        _ = aspects
         transport = self._ensure_transport()
+        _apply_connection_timeout(transport=transport, aspects=aspects)
         try:
             response = transport.session.login_with_password(
                 self._credential.username, self._credential.password)
@@ -220,11 +287,11 @@ class XenSessionManager:
 
             :param aspects: Behaviour controls.
         """
-        _ = aspects
         if self._session_ref is None:
             return
 
         transport = self._ensure_transport()
+        _apply_connection_timeout(transport=transport, aspects=aspects)
         try:
             transport.session.logout(self._session_ref)
         # A SemanticError means an API has detected it is being used incorrectly.
@@ -265,6 +332,7 @@ class XenSessionManager:
             self.login(aspects=aspects)
 
         transport = self._ensure_transport()
+        _apply_connection_timeout(transport=transport, aspects=aspects)
         attempt = 0
         last_error: Optional[Exception] = None
 
