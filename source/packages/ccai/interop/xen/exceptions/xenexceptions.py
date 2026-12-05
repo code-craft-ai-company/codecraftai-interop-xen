@@ -36,6 +36,24 @@ def is_handle_invalid(xcpt: Exception) -> bool:
     return rtnval
 
 
+# XAPI fault code returned by ``<class>.get_by_uuid`` when no object of that
+# class has the uuid (the object is absent).
+UUID_INVALID = "UUID_INVALID"
+
+
+def is_uuid_invalid(xcpt: Exception) -> bool:
+    """
+        Reports whether an exception is an XAPI ``UUID_INVALID`` fault, i.e. no
+        object with the looked-up uuid exists.
+
+        :param xcpt: The exception to classify.
+
+        :returns: ``True`` when the fault indicates an unknown uuid.
+    """
+    rtnval = UUID_INVALID in str(xcpt)
+    return rtnval
+
+
 class XenError(RuntimeError):
     """
         Base error for every failure surfaced by the XAPI client.
@@ -70,4 +88,5 @@ class XenTaskFailedError(XenError):
         return
 
 
-__all__ = ["XenError", "XenAuthenticationError", "XenTaskFailedError", "HANDLE_INVALID", "is_handle_invalid"]
+__all__ = ["XenError", "XenAuthenticationError", "XenTaskFailedError", "HANDLE_INVALID", "is_handle_invalid",
+           "UUID_INVALID", "is_uuid_invalid"]

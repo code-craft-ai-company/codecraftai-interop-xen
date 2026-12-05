@@ -133,9 +133,10 @@ class XenClient:
 
     def _make_task_handle(self, task_uuid: str) -> XenTaskHandle:
         """
-            Build a :class:`XenTaskHandle` for an XAPI task uuid.
+            Build a :class:`XenTaskHandle` for an XAPI task.
 
-            :param task_uuid: The XAPI task uuid.
+            :param task_uuid: The XAPI task ref returned by an ``Async.*``
+                              call (a task uuid is also accepted).
 
             :returns: A :class:`XenTaskHandle` bound to the Tasks group.
         """

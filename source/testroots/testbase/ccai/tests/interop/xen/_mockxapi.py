@@ -90,6 +90,14 @@ class MockXapiTransport:
         configurable template set, and dictionaries tracking created VMs,
         VDIs, VBDs, VIFs and tasks.  Every call is recorded in ``calls``.
 
+        Documented XAPI behaviours modelled: ``Async.*`` calls return a task
+        *reference* (xen-api wire-protocol.md, "Synchronous and Asynchronous
+        Invocation"); a task's ``result`` holds the XML-RPC encoding of the
+        value (``<value>...</value>``, xen-api taskHelper.ml); every class
+        has ``get_by_uuid`` (``UUID_INVALID`` when absent) and ``get_uuid``;
+        ``VM.set_VCPUs_*`` enforce ``0 < VCPUs_at_startup <= VCPUs_max``
+        (xen-api xapi_vm.ml).
+
         The transport may be told to fail the next ``session_invalid_after``
         non-session call with ``SESSION_INVALID`` so transparent-re-login
         behaviour can be exercised.
@@ -231,6 +239,80 @@ class MockXapiTransport:
         self._ref_counter = self._ref_counter + 1
         rtnval = "{}-uuid-{}".format(prefix, self._ref_counter)
         return rtnval
+
+    def _get_by_uuid(self, *, store: Dict[str, Dict[str, Any]], cls: str,
+                     uuid: str) -> Dict[str, Any]:
+        """
+            Model ``<cls>.get_by_uuid``.
+
+            :param store: The object store dict keyed by uuid.
+            :param cls: The XAPI class name for the fault detail.
+            :param uuid: The looked-up uuid.
+
+            :returns: A success envelope with the ref, or UUID_INVALID.
+        """
+        if uuid in store:
+            return _ok(self._ref(uuid=uuid))
+        return _fail("UUID_INVALID", cls, uuid)
+
+    def _get_uuid(self, *, store: Dict[str, Dict[str, Any]], cls: str,
+                  opaque_ref: str) -> Dict[str, Any]:
+        """
+            Model ``<cls>.get_uuid``.
+
+            :param store: The object store dict keyed by uuid.
+            :param cls: The XAPI class name for the fault detail.
+            :param opaque_ref: The looked-up opaque ref.
+
+            :returns: A success envelope with the uuid, or HANDLE_INVALID.
+        """
+        uuid = self._uuid_of(opaque_ref=opaque_ref)
+        if uuid in store:
+            return _ok(uuid)
+        return _fail("HANDLE_INVALID", cls, opaque_ref)
+
+    def _op_host_get_by_uuid(self, args: list) -> Any:
+        """ Return a host ref for a uuid. """
+        return self._get_by_uuid(store=self.hosts, cls="host", uuid=args[0])
+
+    def _op_host_get_uuid(self, args: list) -> Any:
+        """ Return a host uuid for a ref. """
+        return self._get_uuid(store=self.hosts, cls="host",
+                              opaque_ref=args[0])
+
+    def _op_network_get_by_uuid(self, args: list) -> Any:
+        """ Return a network ref for a uuid. """
+        return self._get_by_uuid(store=self.networks, cls="network",
+                                 uuid=args[0])
+
+    def _op_network_get_uuid(self, args: list) -> Any:
+        """ Return a network uuid for a ref. """
+        return self._get_uuid(store=self.networks, cls="network",
+                              opaque_ref=args[0])
+
+    def _op_SR_get_by_uuid(self, args: list) -> Any:
+        """ Return an SR ref for a uuid. """
+        return self._get_by_uuid(store=self.srs, cls="SR", uuid=args[0])
+
+    def _op_SR_get_uuid(self, args: list) -> Any:
+        """ Return an SR uuid for a ref. """
+        return self._get_uuid(store=self.srs, cls="SR", opaque_ref=args[0])
+
+    def _op_VM_get_uuid(self, args: list) -> Any:
+        """ Return a VM uuid for a ref. """
+        return self._get_uuid(store=self.vms, cls="VM", opaque_ref=args[0])
+
+    def _op_VDI_get_by_uuid(self, args: list) -> Any:
+        """ Return a VDI ref for a uuid. """
+        return self._get_by_uuid(store=self.vdis, cls="VDI", uuid=args[0])
+
+    def _op_VBD_get_by_uuid(self, args: list) -> Any:
+        """ Return a VBD ref for a uuid. """
+        return self._get_by_uuid(store=self.vbds, cls="VBD", uuid=args[0])
+
+    def _op_VIF_get_by_uuid(self, args: list) -> Any:
+        """ Return a VIF ref for a uuid. """
+        return self._get_by_uuid(store=self.vifs, cls="VIF", uuid=args[0])
 
     def _records_envelope(self, *, store: Dict[str, Dict[str, Any]]
                           ) -> Dict[str, Any]:
@@ -385,8 +467,13 @@ class MockXapiTransport:
     # -- task ops ------------------------------------------------------
 
     def _op_task_get_by_uuid(self, args: list) -> Any:
-        """ Return a task ref for a uuid. """
-        return _ok(self._ref(uuid=args[0]))
+        """ Return a task ref for a task uuid (UUID_INVALID otherwise). """
+        return self._get_by_uuid(store=self.tasks, cls="task", uuid=args[0])
+
+    def _op_task_get_uuid(self, args: list) -> Any:
+        """ Return a task uuid for a ref. """
+        return self._get_uuid(store=self.tasks, cls="task",
+                              opaque_ref=args[0])
 
     def _op_task_get_record(self, args: list) -> Any:
         """ Return a task record. """
@@ -409,9 +496,26 @@ class MockXapiTransport:
             :returns: The task uuid.
         """
         uuid = self._alloc(prefix="task")
+        # XAPI stores the XML-RPC encoding of the result value.
+        encoded = "" if result is None else "<value>{}</value>".format(result)
         self.tasks[uuid] = {"uuid": uuid, "status": status, "progress": 1.0,
-                            "result": result, "error_info": []}
+                            "result": encoded, "error_info": []}
         return uuid
+
+    def _async_task(self, *, status: str = "success",
+                    result: Optional[str] = None) -> Dict[str, Any]:
+        """
+            Create a task and return the envelope an ``Async.*`` call
+            returns: the task *reference*.
+
+            :param status: The terminal task status.
+            :param result: Optional task result ref.
+
+            :returns: A success envelope carrying the task ref.
+        """
+        task_uuid = self._make_task(status=status, result=result)
+        rtnval = _ok(self._ref(uuid=task_uuid))
+        return rtnval
 
     def _op_Async_VM_clone(self, args: list) -> Any:
         """ Clone a VM from a template ref, returning a task uuid. """
@@ -422,14 +526,15 @@ class MockXapiTransport:
         self.vms[uuid] = {
             "uuid": uuid, "name_label": name_label, "name_description": "",
             "power_state": "Halted", "VCPUs_max": template["VCPUs_max"],
+            "VCPUs_at_startup": template.get("VCPUs_at_startup",
+                                             template["VCPUs_max"]),
             "memory_static_max": template["memory_static_max"],
             "is_a_template": False, "is_control_domain": False,
             "is_a_snapshot": False, "other_config": {}, "tags": [],
             "xenstore_data": {},
         }
-        task_uuid = self._make_task(status="success",
-                                    result=self._ref(uuid=uuid))
-        return _ok(task_uuid)
+        return self._async_task(status="success",
+                                result=self._ref(uuid=uuid))
 
     def _op_VM_get_by_name_label(self, args: list) -> Any:
         """ Return refs of VMs with a matching name_label. """
@@ -461,13 +566,32 @@ class MockXapiTransport:
         self.vms[self._uuid_of(opaque_ref=args[0])]["name_description"] = args[1]
         return _ok(None)
 
+    def _op_VM_get_VCPUs_at_startup(self, args: list) -> Any:
+        """ Return a VM VCPUs_at_startup (int64 travels as a string). """
+        record = self.vms[self._uuid_of(opaque_ref=args[0])]
+        value = record.get("VCPUs_at_startup", record.get("VCPUs_max", 1))
+        return _ok(str(value))
+
     def _op_VM_set_VCPUs_max(self, args: list) -> Any:
-        """ Set a VM VCPUs_max. """
-        self.vms[self._uuid_of(opaque_ref=args[0])]["VCPUs_max"] = int(args[1])
+        """ Set a VM VCPUs_max; enforces VCPUs_at_startup <= VCPUs_max. """
+        record = self.vms[self._uuid_of(opaque_ref=args[0])]
+        value = int(args[1])
+        at_startup = int(record.get("VCPUs_at_startup",
+                                    record.get("VCPUs_max", 1)))
+        if value < 1 or value < at_startup:
+            return _fail("INVALID_VALUE", "VCPU values must satisfy: "
+                         "0 < VCPUs_at_startup <= VCPUs_max", str(value))
+        record["VCPUs_max"] = value
         return _ok(None)
 
     def _op_VM_set_VCPUs_at_startup(self, args: list) -> Any:
-        """ Set a VM VCPUs_at_startup (no-op store). """
+        """ Set a VM VCPUs_at_startup; enforces it is <= VCPUs_max. """
+        record = self.vms[self._uuid_of(opaque_ref=args[0])]
+        value = int(args[1])
+        if value < 1 or value > int(record.get("VCPUs_max", 1)):
+            return _fail("INVALID_VALUE", "VCPU values must satisfy: "
+                         "0 < VCPUs_at_startup <= VCPUs_max", str(value))
+        record["VCPUs_at_startup"] = value
         return _ok(None)
 
     def _op_VM_set_memory_limits(self, args: list) -> Any:
@@ -497,37 +621,37 @@ class MockXapiTransport:
 
     def _op_Async_VM_provision(self, args: list) -> Any:
         """ Provision a cloned VM, returning a task uuid. """
-        return _ok(self._make_task(status="success"))
+        return self._async_task(status="success")
 
     def _op_Async_VM_start(self, args: list) -> Any:
         """ Start a VM, returning a task uuid. """
         self.vms[self._uuid_of(opaque_ref=args[0])]["power_state"] = "Running"
-        return _ok(self._make_task(status="success"))
+        return self._async_task(status="success")
 
     def _op_Async_VM_clean_shutdown(self, args: list) -> Any:
         """ Cleanly shut down a VM, returning a task uuid. """
         self.vms[self._uuid_of(opaque_ref=args[0])]["power_state"] = "Halted"
-        return _ok(self._make_task(status="success"))
+        return self._async_task(status="success")
 
     def _op_Async_VM_hard_shutdown(self, args: list) -> Any:
         """ Hard shut down a VM, returning a task uuid. """
         self.vms[self._uuid_of(opaque_ref=args[0])]["power_state"] = "Halted"
-        return _ok(self._make_task(status="success"))
+        return self._async_task(status="success")
 
     def _op_Async_VM_clean_reboot(self, args: list) -> Any:
         """ Reboot a VM, returning a task uuid. """
         self.vms[self._uuid_of(opaque_ref=args[0])]["power_state"] = "Running"
-        return _ok(self._make_task(status="success"))
+        return self._async_task(status="success")
 
     def _op_Async_VM_suspend(self, args: list) -> Any:
         """ Suspend a VM, returning a task uuid. """
         self.vms[self._uuid_of(opaque_ref=args[0])]["power_state"] = "Suspended"
-        return _ok(self._make_task(status="success"))
+        return self._async_task(status="success")
 
     def _op_Async_VM_resume(self, args: list) -> Any:
         """ Resume a VM, returning a task uuid. """
         self.vms[self._uuid_of(opaque_ref=args[0])]["power_state"] = "Running"
-        return _ok(self._make_task(status="success"))
+        return self._async_task(status="success")
 
     def _op_VM_destroy(self, args: list) -> Any:
         """ Destroy a VM by ref. """
