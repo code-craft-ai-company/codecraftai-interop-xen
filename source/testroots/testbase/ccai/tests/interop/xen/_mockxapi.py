@@ -690,6 +690,7 @@ class MockXapiTransport:
             "uuid": uuid, "VM": record["VM"], "VDI": record["VDI"],
             "userdevice": record["userdevice"],
             "bootable": record["bootable"],
+            "type": record["type"],
         }
         return _ok(self._ref(uuid=uuid))
 
