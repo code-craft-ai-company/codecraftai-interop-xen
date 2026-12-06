@@ -13,7 +13,7 @@ Highlights
 
 - ``XenClient`` — the venue client speaking XAPI XML-RPC; session login/logout plus host and pool enumeration.
 - Network and storage management — network and PIF/VIF management, storage repository (SR) and virtual disk image (VDI) management.
-- VM lifecycle — template enumeration and VM provisioning from template, start/clean shutdown/hard shutdown/reboot/destroy, and VBD/VIF attach-detach.
+- VM lifecycle — template enumeration and VM provisioning from template, start/clean shutdown/hard shutdown/reboot/destroy, and VBD/VIF attach-detach. ``Vbds.list`` records (``XenVbd``) carry the XAPI device ``type`` (``Disk``/``CD``/``Floppy``) and ``userdevice`` slot, so the root disk (``Disk``, slot ``0``) can be told from a CD drive.
 - Snapshots and task handles — snapshot management and task tracking via XAPI's first-class ``task`` objects; the ref-based object model is hidden behind typed records on the way out.
 - Aspects-driven transport — authentication uses ``XenSessionCredential`` (pool master URL + username + password); every behaviour-bearing call accepts ``aspects: AspectsXapi = DEFAULT_XEN_ASPECTS``.
 

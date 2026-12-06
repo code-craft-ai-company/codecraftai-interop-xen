@@ -30,6 +30,11 @@ class VbdsGroup(BaseGroup):
         """
             Enumerate VBDs as :class:`XenVbd` records.
 
+            Each record carries the XAPI ``type`` (``Disk``/``CD``/``Floppy``)
+            and ``userdevice`` slot, so a caller can pick the root disk
+            (``type == "Disk"``, usually ``userdevice == "0"``) without
+            inferring it from ``bootable`` or the SR type.
+
             :param vm_uuid: Optional VM uuid filter.
             :param aspects: Behaviour controls.
 
@@ -66,6 +71,7 @@ class VbdsGroup(BaseGroup):
                     vdi_uuid=resolved_vdi if resolved_vdi is not None else "",
                     userdevice=record.get("userdevice", "0"),
                     bootable=bool(record.get("bootable", False)),
+                    type=str(record.get("type", "") or ""),
                 ))
         rtnval = out
         return rtnval
@@ -112,6 +118,7 @@ class VbdsGroup(BaseGroup):
         rtnval = XenVbd(
             uuid=uuid, vm_uuid=spec.vm_uuid, vdi_uuid=spec.vdi_uuid,
             userdevice=spec.userdevice, bootable=spec.bootable,
+            type=vbd_record["type"],
         )
         return rtnval
 
